@@ -1,0 +1,154 @@
+generator client { provider = "prisma-client-js" }
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL") // Supabase pooled connection (port 6543), used by the app on Vercel
+  directUrl = env("DIRECT_URL")   // Supabase direct connection (port 5432), used for migrations
+}
+
+enum OrgType { COMPANY SCHOOL HOSPITAL NGO COMMUNITY }
+// Permission tier. Every custom staff classification maps to one tier.
+enum Level { OWNER ADMIN MANAGER MEMBER }
+enum Audience { ALL CLASS ROLE PERSON }
+enum Priority { LOW NORMAL HIGH }
+enum Attend { PRESENT LATE ABSENT }
+
+model User {
+  id           String       @id @default(cuid())
+  email        String       @unique
+  name         String
+  passwordHash String
+  createdAt    DateTime     @default(now())
+  memberships  Membership[]
+}
+
+model Organization {
+  id        String       @id @default(cuid())
+  name      String
+  type      OrgType
+  joinCode  String       @unique
+  createdAt DateTime     @default(now())
+  roles     Role[]
+  members   Membership[]
+  classes   Class[]
+  tasks     Task[]
+  posts     Post[]
+  files     FileAsset[]
+}
+
+// Owners can rename, add or remove roles later (custom staff classifications)
+model Role {
+  id      String       @id @default(cuid())
+  orgId   String
+  org     Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  name    String
+  level   Level
+  rank    Int
+  members Membership[]
+  @@unique([orgId, name])
+}
+
+model Membership {
+  id          String       @id @default(cuid())
+  userId      String
+  orgId       String
+  roleId      String
+  user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  org         Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  role        Role         @relation(fields: [roleId], references: [id])
+  enrollments Enrollment[]
+  taught      Class[]      @relation("Teacher")
+  submissions Submission[]
+  attendance  Attendance[]
+  @@unique([userId, orgId])
+}
+
+model Class {
+  id          String       @id @default(cuid())
+  orgId       String
+  org         Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  name        String       // e.g. "JSS 2A"
+  subject     String       // e.g. "Mathematics"
+  teacherId   String
+  teacher     Membership   @relation("Teacher", fields: [teacherId], references: [id])
+  enrollments Enrollment[]
+  attendance  Attendance[]
+}
+
+model Enrollment {
+  id           String     @id @default(cuid())
+  classId      String
+  membershipId String
+  class        Class      @relation(fields: [classId], references: [id], onDelete: Cascade)
+  member       Membership @relation(fields: [membershipId], references: [id], onDelete: Cascade)
+  @@unique([classId, membershipId])
+}
+
+model Task {
+  id          String       @id @default(cuid())
+  orgId       String
+  org         Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  authorId    String
+  title       String
+  description String       @default("")
+  dueAt       DateTime?
+  priority    Priority     @default(NORMAL)
+  audience    Audience
+  targetId    String?      // classId, roleId or membershipId depending on audience
+  createdAt   DateTime     @default(now())
+  submissions Submission[]
+  files       FileAsset[]
+  @@index([orgId, dueAt])
+}
+
+model Submission {
+  id           String      @id @default(cuid())
+  taskId       String
+  membershipId String
+  text         String      @default("")
+  score        Int?
+  feedback     String?
+  submittedAt  DateTime    @default(now())
+  task         Task        @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  member       Membership  @relation(fields: [membershipId], references: [id], onDelete: Cascade)
+  files        FileAsset[]
+  @@unique([taskId, membershipId])
+}
+
+// Metadata only. The bytes live in object storage (S3, R2 or Supabase Storage).
+model FileAsset {
+  id           String        @id @default(cuid())
+  orgId        String
+  org          Organization  @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  key          String        @unique
+  name         String
+  size         Int
+  mime         String
+  uploadedById String
+  taskId       String?
+  submissionId String?
+  task         Task?         @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  submission   Submission?   @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  createdAt    DateTime      @default(now())
+}
+
+model Post {
+  id        String       @id @default(cuid())
+  orgId     String
+  org       Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  authorId  String
+  body      String
+  pinned    Boolean      @default(false)
+  roleId    String?      // null = whole organisation
+  createdAt DateTime     @default(now())
+}
+
+model Attendance {
+  id           String     @id @default(cuid())
+  classId      String
+  membershipId String
+  date         DateTime   @db.Date
+  status       Attend
+  class        Class      @relation(fields: [classId], references: [id], onDelete: Cascade)
+  member       Membership @relation(fields: [membershipId], references: [id], onDelete: Cascade)
+  @@unique([classId, membershipId, date])
+}
